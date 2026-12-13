@@ -453,6 +453,9 @@ const isParc=it=>{const q=String(it.d||'').match(INST_RE);return !!q&&+q[3]>=2};
 const instBase=d=>norm(String(d||'').replace(INST_RE,'').replace(/^reembolsos?\s*/i,'')).replace(/[()]/g,' ').replace(/\s+/g,' ').trim();
 // cobrança mensal fixa que o usuário quer ver como parcela minha (ex.: ACM 1/12 em jan, 4/12 em abr)
 const recRule=d=>(PROFILE.recParc||[]).find(r=>new RegExp('(^| )'+r.k).test(merchKey(d)));
+// reembolsos do mês que citam a cobrança fixa (ex.: ACM) abatem da parte "minha" da parcela
+const recReemb=(m,it)=>recRule(it.d)?r2(m.itens.filter(r=>r.sec==='reembolsos'&&recRule(r.d)).reduce((t,r)=>t+r.v,0)):0;
+const mineVal=(m,it)=>Math.max(0,r2(it.v-recReemb(m,it)));
 const monthsDiff=(a,b)=>{const [y1,m1]=a.split('-').map(Number),[y2,m2]=b.split('-').map(Number);return (y2-y1)*12+m2-m1};
 // o que já está lançado em categoria (fatura antiga ou SMS) e é a cobrança fixa vira a parcela n/t do mês
 function convRecParc(d){
@@ -903,10 +906,11 @@ function rowHTML(it){
   const accOpts=['',...vAccts(curMonth(),it.c)].map(a=>`<option value="${esc(a)}" ${a===it.c?'selected':''}>${a?esc(a):'— conta —'}</option>`).join('');
   const bad=!db.accts.includes(it.c);
   const inc=isInc(it)||!!SECS[it.sec]?.neg;
+  const rr=SECS[it.sec]?.grp&&isParc(it)&&recRule(it.d)?recReemb(curMonth(),it):0;
   return `<div class="row ${it.ok?'ok':''}" data-id="${it.id}">
    ${SECS[it.sec]?.grp?'':`<button class="chk" data-act="tog" role="checkbox" aria-checked="${it.ok}" aria-label="${inc?'Recebido':'Pago'}" title="${inc?'Marcar como recebido':'Marcar como pago'}">✓</button>`}
    <input class="v ${it.f?'fx':''}" data-f="v" value="${dispVal(it)}" inputmode="decimal" title="${it.f?esc('='+it.f):'Aceita contas: 10+20,5'}" aria-label="Valor">
-   ${t3?`<div class="dwrap"><input class="d" data-f="d" value="${esc(it.d)}" aria-label="Descrição"><span class="t3" title="${esc('Paga por terceiro: '+t3.d)}">reembolsada</span></div>`:it.det&&it.det.length?`<button type="button" class="d dbtn" data-act="det" title="Ver as compras desta categoria">${esc(it.d)} <small>${it.det.length} compra${it.det.length>1?"s":""}${(()=>{const n=it.det.filter(x=>x.src==='sms').length;return n?` · ${n} SMS`:''})()} ›</small></button>`:`<input class="d" data-f="d" value="${esc(it.d)}" aria-label="Descrição">`}
+   ${t3?`<div class="dwrap"><input class="d" data-f="d" value="${esc(it.d)}" aria-label="Descrição"><span class="t3" title="${esc('Paga por terceiro: '+t3.d)}">reembolsada</span></div>`:rr>0?`<div class="dwrap"><input class="d" data-f="d" value="${esc(it.d)}" aria-label="Descrição"><span class="t3" title="${esc('Reembolsos desta cobrança no mês: '+money(rr)+'. Minha parte: '+money(Math.max(0,it.v-rr)))}">reembolsada ${money(rr)}</span></div>`:it.det&&it.det.length?`<button type="button" class="d dbtn" data-act="det" title="Ver as compras desta categoria">${esc(it.d)} <small>${it.det.length} compra${it.det.length>1?"s":""}${(()=>{const n=it.det.filter(x=>x.src==='sms').length;return n?` · ${n} SMS`:''})()} ›</small></button>`:`<input class="d" data-f="d" value="${esc(it.d)}" aria-label="Descrição">`}
    ${SECS[it.sec]?.grp?'':`<input class="dia" data-f="dia" value="${it.dia??''}" inputmode="numeric" maxlength="2" aria-label="Dia">
    <select data-f="c" class="${bad?'warnsel':''}" aria-label="Conta">${accOpts}</select>`}
    <button class="xbtn" data-act="del" aria-label="Excluir lançamento" title="Excluir">×</button></div>`;
@@ -1019,7 +1023,7 @@ function refreshTotals(){
   {const p=c.per[MAIN]||{saldo:0,ini:0,proj:0};K.mpSaldo=money(p.saldo);K.mpIni=money(p.ini);K.mpProj=money(p.proj);NEG.mpSaldo=p.saldo<0;NEG.mpProj=p.proj<0}
   for(const a of db.accts){const p=c.per[a];K[`acc|${a}|saldo`]=money(p.saldo);K[`acc|${a}|proj`]=money(p.proj);NEG[`acc|${a}|saldo`]=p.saldo<0;NEG[`acc|${a}|proj`]=p.proj<0}
   for(const sec of Object.keys(SECS)){const s=secCalc(m,sec);K[`sec|${sec}|tot`]=money(s.tot);K[`sec|${sec}|pg`]=money(s.pg);K[`sec|${sec}|falta`]=money(s.falta);
-    if(SECS[sec].grp){const T3=thirdParcels(m);const all=m.itens.filter(i=>i.sec===sec&&isParc(i));K[`sec|${sec}|parc`]=money(all.filter(i=>!T3.has(i.id)).reduce((t,i)=>t+i.v,0));const el=$(`[data-k="sec|${sec}|parc"]`);if(el)el.parentElement.title='Parcelas totais, com as de terceiros: '+money(all.reduce((t,i)=>t+i.v,0))}
+    if(SECS[sec].grp){const T3=thirdParcels(m);const all=m.itens.filter(i=>i.sec===sec&&isParc(i));K[`sec|${sec}|parc`]=money(all.filter(i=>!T3.has(i.id)).reduce((t,i)=>t+mineVal(m,i),0));const el=$(`[data-k="sec|${sec}|parc"]`);if(el)el.parentElement.title='Parcelas totais, com as de terceiros: '+money(all.reduce((t,i)=>t+i.v,0))}
     if(SECS[sec].grp)for(const g of new Set(m.itens.filter(i=>i.sec===sec).map(gk))){K[`grp|${sec}|${g}`]=money(secCalc(m,sec,g).tot)}}
   {let tm=0,tg=0;for(const cat of ORC){const g=catSpent(m,cat),mt=+(m.orc||{})[cat]||0;
      K[`orc|${cat}|g`]=money(g);K[`orc|${cat}|d`]=mt?money(mt-g):'—';NEG[`orc|${cat}|d`]=mt>0&&mt-g<0;if(mt){tm+=mt;tg+=g}
@@ -1452,7 +1456,7 @@ function monthStats(k){
   const cats={};CATS.forEach(x=>cats[x]=0);cats.parcelas=0;cats.outros=0;
   const T3=thirdParcels(m);cats.terceiros=0;
   for(const i of m.itens){if(!CARD_SECS.includes(i.sec))continue;const d=norm(i.d);
-    if(isParc(i)&&T3.has(i.id))cats.terceiros+=i.v;else if(isParc(i))cats.parcelas+=i.v;else if(CATS.includes(d))cats[d]+=i.v;else cats.outros+=i.v}
+    if(isParc(i)&&T3.has(i.id))cats.terceiros+=i.v;else if(isParc(i)){const mv=mineVal(m,i);cats.parcelas+=mv;cats.terceiros+=r2(i.v-mv)}else if(CATS.includes(d))cats[d]+=i.v;else cats.outros+=i.v}
   const pie={moradia:0,mercado:0,restaurante:0,gasolina:0,farmacia:0,diversos:0};let parcOut=0;
   for(const i of m.itens){const d=norm(i.d);
     if(i.sec==='fixas')pie.moradia+=i.v
@@ -1513,7 +1517,7 @@ function futureParcelas(upTo){
   if(!base)return {base:null,list:[],months:[],terc:0};
   const list=[],tl=[],T3=thirdParcels(db.months[base]);let terc=0;
   for(const i of db.months[base].itens){if(![...CARD_SECS,'fixas'].includes(i.sec))continue;if(T3.has(i.id)){const q=String(i.d||'').match(INST_RE);if(q&&+q[3]>+q[1]){terc+=r2(i.v*(+q[3]-+q[1]));tl.push({v:i.v,falta:+q[3]-+q[1]})}continue}const q=String(i.d||'').match(INST_RE);if(!q)continue;
-    const n=+q[1],t=+q[3];if(t<2||n>=t)continue;list.push({d:i.d,v:i.v,falta:t-n,fim:addMonths(base,t-n),resto:r2(i.v*(t-n))})}
+    const n=+q[1],t=+q[3];if(t<2||n>=t)continue;const mv=mineVal(db.months[base],i);list.push({d:i.d,v:mv,falta:t-n,fim:addMonths(base,t-n),resto:r2(mv*(t-n))})}
   list.sort((a,b)=>b.falta-a.falta||b.v-a.v);
   const H=Math.max(0,...list.map(x=>x.falta),...tl.map(x=>x.falta));const months=[];
   for(let j=1;j<=Math.min(H,24);j++){const k=addMonths(base,j);months.push({k,v:r2(list.filter(x=>x.falta>=j).reduce((s,x)=>s+x.v,0)),t:r2(tl.filter(x=>x.falta>=j).reduce((s,x)=>s+x.v,0))})}
