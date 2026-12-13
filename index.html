@@ -407,7 +407,8 @@ const DEMO = null;
 const ACCTS=['Poupança Melqui','Itaú Melqui','Itaú Dani','Dinheiro Melqui','Dinheiro Dani'];
 /* ============ perfil (o mesmo app serve para cada pessoa) ============ */
 const PROFILE={id:'melqui',title:'Financeiro do lar',owner:'Melqui',other:'Daniele',key:'financeiro.v1',pwkey:'financeiro.pw',
-  main:'Mercado Pago',accts:['Mercado Pago','Itaú','Dinheiro','Poupança'],ren:{'Itaú Melqui':'Itaú','Poupança Melqui':'Poupança','Dinheiro Melqui':'Dinheiro'},otherRe:/dani/,demo:true};
+  main:'Mercado Pago',accts:['Mercado Pago','Itaú','Dinheiro','Poupança'],ren:{'Itaú Melqui':'Itaú','Poupança Melqui':'Poupança','Dinheiro Melqui':'Dinheiro'},otherRe:/dani/,demo:true,
+  recParc:[{k:'acm',nome:'ACM',ini:'2027-01',t:12}]};
 const SECS={
   ganhosM:{t:'Ganhos '+PROFILE.owner,inc:true}, ganhosD:{t:'Ganhos '+PROFILE.other,inc:true,other:true},
   cartaoM:{t:'Cartões '+PROFILE.owner,grp:true}, cartaoD:{t:'Cartões '+PROFILE.other,grp:true,other:true},
@@ -449,9 +450,22 @@ const accUsed=(m,a)=>!!m&&(m.itens.some(i=>i.c===a)||(+m.ini?.[a]||0)!==0);
 const vAccts=(m=curMonth(),keep)=>db.accts.filter(a=>!PROFILE.otherRe.test(norm(a))||accUsed(m,a)||a===keep);
 const isParc=it=>{const q=String(it.d||'').match(INST_RE);return !!q&&+q[3]>=2};
 const instBase=d=>norm(String(d||'').replace(INST_RE,'').replace(/^reembolsos?\s*/i,'')).replace(/[()]/g,' ').replace(/\s+/g,' ').trim();
+// cobrança mensal fixa que o usuário quer ver como parcela minha (ex.: ACM 1/12 em jan, 4/12 em abr)
+const recRule=d=>(PROFILE.recParc||[]).find(r=>new RegExp('(^| )'+r.k).test(merchKey(d)));
+const monthsDiff=(a,b)=>{const [y1,m1]=a.split('-').map(Number),[y2,m2]=b.split('-').map(Number);return (y2-y1)*12+m2-m1};
+function applyRecParc(F,tk){
+  if(!F._av0){F._av0=[...F.avista];F._par0=[...F.parcelas]}
+  const conv=[],keep=[];
+  for(const a of F._av0){
+    const r=recRule(a.d);
+    if(r&&tk&&tk>=r.ini){const n=monthsDiff(r.ini,tk)+1;if(n>=1&&n<=r.t){conv.push({d:r.nome||a.d,v:a.v,n,t:r.t,unc:a.unc,card:a.card,rec:true});continue}}
+    keep.push(a);
+  }
+  F.avista=keep;F.parcelas=[...F._par0,...conv].sort((a,b)=>(b.t-b.n)-(a.t-a.n)||b.t-a.t||b.v-a.v);
+}
 function thirdParcels(m){
   const res=new Map();if(!m)return res;
-  const P=m.itens.filter(i=>['cartaoM','cartaoD'].includes(i.sec)&&isParc(i));
+  const P=m.itens.filter(i=>['cartaoM','cartaoD'].includes(i.sec)&&isParc(i)&&!recRule(i.d));
   for(const r of m.itens.filter(i=>i.sec==='reembolsos')){
     const rd=norm(r.d),rq=String(r.d||'').match(INST_RE);let best=null,bs=0;
     for(const p of P){if(res.has(p.id))continue;const b=instBase(p.d),q=String(p.d).match(INST_RE);
@@ -1191,6 +1205,7 @@ function openFaturaDialog(F,secDefault){
   const dlg=$('#dlg');
   const draw=()=>{
     const m=db.months[tk];if(!m){toast('Crie ou abra um mês antes');return}
+    applyRecParc(F,tk);
     const sec=($('#fsec')&&$('#fsec').value)||secDefault;
     const tag='fat:'+(F.final||'cartao')+':';const H=cardHdr(sec,m);
     const its=m.itens.filter(i=>i.sec===sec);
