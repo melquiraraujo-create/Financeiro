@@ -442,6 +442,7 @@ function migrate(d){
     for(const it of m.itens||[]){if(REN[it.c])it.c=REN[it.c];if(REN[it.c2])it.c2=REN[it.c2]}
   }
   if(d.last)for(const k in d.last)if(REN[d.last[k]])d.last[k]=REN[d.last[k]];
+  convRecParc(d);
   return d;
 }
 // visão individual: seções e contas da Daniele só aparecem se o mês ainda tiver algo nelas
@@ -453,6 +454,24 @@ const instBase=d=>norm(String(d||'').replace(INST_RE,'').replace(/^reembolsos?\s
 // cobrança mensal fixa que o usuário quer ver como parcela minha (ex.: ACM 1/12 em jan, 4/12 em abr)
 const recRule=d=>(PROFILE.recParc||[]).find(r=>new RegExp('(^| )'+r.k).test(merchKey(d)));
 const monthsDiff=(a,b)=>{const [y1,m1]=a.split('-').map(Number),[y2,m2]=b.split('-').map(Number);return (y2-y1)*12+m2-m1};
+// o que já está lançado em categoria (fatura antiga ou SMS) e é a cobrança fixa vira a parcela n/t do mês
+function convRecParc(d){
+  if(!(PROFILE.recParc||[]).length)return;
+  for(const [key,m] of Object.entries(d.months||{})){
+    const sec='cartaoM';
+    for(const it of [...(m.itens||[])]){
+      if(it.sec!==sec||!it.det||isParc(it)||!CATS.includes(norm(it.d)))continue;
+      const num=x=>{const r=recRule(x.d);if(!r)return 0;const n=monthsDiff(r.ini,key)+1;return n>=1&&n<=r.t?n:0};
+      const hit=it.det.filter(x=>num(x));if(!hit.length)continue;
+      for(const x of hit){const r=recRule(x.d);
+        if(!m.itens.some(i=>i.sec===sec&&isParc(i)&&recRule(i.d)))
+          m.itens.push({id:uid(),sec,g:it.g||'',v:x.v,f:'',d:`${r.nome} ${num(x)}/${r.t}`,dia:x.dia??it.dia,c:it.c,ok:it.ok})}
+      it.det=it.det.filter(x=>!hit.includes(x));
+      if(it.det.length){it.v=r2(it.det.reduce((t,x)=>t+x.v,0));it.f=it.det.length>1?it.det.map(x=>String(x.v)).join('+').replace(/\+-/g,'-'):''}
+      else m.itens.splice(m.itens.indexOf(it),1);
+    }
+  }
+}
 function applyRecParc(F,tk){
   if(!F._av0){F._av0=[...F.avista];F._par0=[...F.parcelas]}
   const conv=[],keep=[];
@@ -979,6 +998,7 @@ function emptyHTML(){
    <button class="btn" data-act="gh">Conectar ao GitHub<small>Já usa em outro aparelho? Puxe os dados do seu repositório</small></button></div></div>`;
 }
 function render(){
+  try{if(ui.cur)localStorage.setItem(KEY+'.cur',ui.cur)}catch(e){}
   renderTop();updUndo();
   const m=curMonth();
   if(!m){app.innerHTML=emptyHTML();return}
@@ -1946,6 +1966,7 @@ try{const th=localStorage.getItem('financeiro.theme');if(th)document.documentEle
 db=load();
 const keys0=monthKeys();const tk=thisMonthKey();
 ui.cur=db.months[tk]?tk:(keys0[keys0.length-1]||null);
+try{const sv0=localStorage.getItem(KEY+'.cur');if(sv0&&db.months[sv0])ui.cur=sv0}catch(e){}
 render();
 if(GH.cfg)ghPull(true);
 window.FIN={parseWorkbook,calc,get db(){return db},importXlsx,parseLines,parseOfx,advanceInst,createMonth,evalExpr,normExpr,render,ui};
